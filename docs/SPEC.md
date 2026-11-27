@@ -1,22 +1,22 @@
-# Hulog — Build Spec (v1 + v1.1)
+# Hulog product specification
 
 Hulog is an open-source (MIT) PWA for tracking a two-person "paluwagan": both members pay a fixed amount per day into a pot for N days; at the end one member receives the whole pot; the next cycle (possibly different terms) usually goes to the other member.
 
-The app **records** money; it never moves money. Keep it simple: this is a couples app, not a bank.
+The app **records** money and never holds, transfers, or pays it out. The behavior below is checked against the app and migrations at `4016754`. Hosted or device behavior without direct evidence is marked **unverified**.
 
 ## 1. Stack and constraints
 
 - Vite + React + TypeScript, Tailwind CSS, React Router, `@supabase/supabase-js`, `vite-plugin-pwa`, `qrcode` (QR rendering). Vitest for unit tests.
 - Supabase (free tier): Postgres, Auth (Google provider only), RLS on every table, SQL migrations in `supabase/migrations/`, Edge Function + `pg_cron` for v1.1 push.
 - All money as **integer centavos**. All dates are **calendar dates in `Asia/Manila`**. "Today" comes only from the SQL function `hulog_today()` (= `(now() at time zone 'Asia/Manila')::date`), never the client clock, for any rule that gates a write.
-- Static build deployable to Vercel/Netlify. Do **not** deploy, create a GitHub remote, or create a Supabase cloud project — the owner does that from `SETUP.md`.
-- No dependencies beyond those above without a concrete need noted in the handoff.
-- UI copy: English with light Taglish ("Hulog today", "Pot", "Got it", "Owes ₱X"). Mobile-first, works at 360px wide.
+- Static build with SPA fallbacks for Vercel and Netlify.
+- Record the concrete need for any new dependency in the handoff.
+- English, Filipino, and Taglish UI. The mobile layout targets 360px.
 
 ## 2. Roles
 
-- **Group**: exactly one per pair; exactly 2 active members max; one group per user. Tables use a generic `memberships` table (so a fork could extend it), but all v1 rules are written for 2 people.
-- **Owner/holder**: the member who created the group. Holds the pot (informational editable text "Pot held at", e.g. MariBank). Approves join requests. Both active members confirm each other’s payments; nobody confirms their own.
+- **Group** has at most two active members and each user has at most one membership. The online UI requires a partner before proposing a round. Device-only solo mode also supports one-person rounds.
+- **Owner** creates the group and reviews join requests. **Wallet holder** is the member recorded as holding the cash for that wallet and can be either member.
 - **Member**: the other person.
 - **Receiver**: chosen per cycle.
 
@@ -45,17 +45,17 @@ The app **records** money; it never moves money. Keep it simple: this is a coupl
 - **Pot** = sum of `amount_centavos` of confirmed, non-deleted payments.
 - **Expected** per member = num_days × daily amount.
 - **Debt** (closed cycle, member ≠ receiver, creditor = receiver) = `max(0, expected − confirmed paid − confirmed repayments)`. The receiver's own shortfall creates no debt. Overpaid repayments never create reverse debt.
-- **Payout state** (closed cycles): receiver = wallet holder → "Received" automatically. Otherwise "Waiting for Got it" until `received_at` is set or active payout withdrawals cover the confirmed pot. A payout withdrawal never sets `received_at`.
+- **Payout state** (closed cycles): receiver = wallet holder → "Received" automatically. Otherwise "Waiting for Got it" until `received_at` is set or active payout withdrawals cover the confirmed pot. A payout withdrawal leaves `received_at` unset.
 - **Held balance** = max(0, confirmed non-deleted pot − active payout withdrawals); `received_at` and auto-received cycles have no held balance. A payment correction that makes withdrawals exceed the corrected pot remains visible as a discrepancy.
 
 ## 4. Rules
 
 ### Security (applies to everything)
 
-- RLS on every table. Members can `select` only rows of the group where they are `active`. No direct insert/update/delete from clients; all writes go through `security definer` RPCs with `set search_path = public, pg_temp`, `revoke execute ... from public, anon`, and `grant execute ... to authenticated` only for the RPCs listed below.
-- Every RPC derives the actor from `auth.uid()` and loads the target cycle/payment/repayment/invite **by id joined to the actor's own active group**; anything not in that group → error. Never trust ids/roles from the client.
+- RLS on every table. Group records are scoped to active membership, with stricter rules for personal savings and push preferences. Direct client writes are denied. Scoped `security definer` write RPCs pin the search path, revoke execution from `public` and `anon`, and explicitly grant it to `authenticated`.
+- Write RPCs derive the actor from `auth.uid()` and check that the actor has access to the target row and operation.
 - Derived views use `security_invoker = true`.
-- Exceptions: `create_group` (actor has no membership row) and `claim_invite` (actor has no active membership) don't require membership. A pending/denied user may read only their own membership row (status). Requester name/email is visible only to that group's owner.
+- `create_group` and `claim_invite` require a signed-in actor without a membership row. A pending or denied user can read their own membership status. The group owner can see the requester's name and email.
 - Invite token: 32 random bytes, base64url, shown once; only SHA-256 stored.
 
 ### Rules
@@ -78,37 +78,28 @@ The app **records** money; it never moves money. Keep it simple: this is a coupl
    - UI: the round card shows one quiet "Isara na ang round" link only while the round is open and the pot is full.
 9. **Repay debt**: debtor or creditor records a repayment against a closed cycle. Cap: new amount ≤ expected − confirmed paid − (pending + confirmed non-deleted repayments) for that cycle/debtor. Creditor confirms (any time). Repayments are outside any pot. Edit/delete like rule 7: changing amount resets a confirmed repayment to pending; creditor reconfirms; same cap applies to edits. Repayment create/edit takes the same cycle-row lock as rule 5.
 10. **Caps on edits** (rules 5, 7, 9): when editing, exclude the edited row's current value from the sum before adding the new value.
-11. **Export CSV**: client-side download of cycles, payments, repayments, and payout withdrawals for the group.
+11. **Export CSV**: Settings downloads cycles, payments, repayments, and payout withdrawals. It also exports wallets, shared goals and contributions, and Abono entries when present. It serializes the fetched row fields, including payment and Abono references when present.
 12. **Profile**: `update_profile(p_nickname, p_avatar_kind, p_avatar_emoji, p_color)` updates only `id = auth.uid()`, validates preferences, and is granted only to authenticated users. Profiles stay select-only for clients. Google sync refreshes name/photo/email without touching preferences. Display uses nickname, then Google name; failed photos show the initial. Auto colors are owner pink / partner blue. If colors collide, owner keeps theirs and partner uses the first different color in pink, blue, green, orange, purple order.
 13. **Device appearance/install**: theme is `system|light|dark` in device `localStorage` (`hulog-theme`, failure tolerated), applied before first paint; Auto follows OS changes and theme-color follows paper. Light and Dark use plain surfaces with theme-specific member colors. PWA is named **Hulog**, with portrait, maskable/touch icons, and `/hulog` + `/history` shortcuts. Android Settings offers the captured install prompt; iOS Safari shows “Share → Add to Home Screen.” Installed standalone apps hide install hints.
-14. **Rename**: owner can rename the group with `update_group`, preserving the current pot location.
+14. **Group metadata**: `update_group` is owner-only. The current Settings UI keeps wallet labels under Money and has no group-name or pot-location editor.
 15. **App updates**: Settings shows package version + short Git hash (version only without Git), a manual update check, and “I-update ngayon” when a worker is waiting. A dismissible “May bagong version ng Hulog.” banner also offers “I-update”. Workers wait for the user's choice before activating and reloading; push handlers remain intact. Check on startup and foreground return, at most every 30 minutes automatically. Browser tabs and installed builds support updates; dev explains that updates require an installed or built app.
 
 ## 5. Screens
 
-- Sign in (Google).
-- No group: "Create group" or "I have an invite link".
-- Join: claim → waiting / denied screen.
-- Home (live/most recent cycle): the hero pot card shows the confirmed pot, muted target, clamped accessible pink progress bar, receiver avatar and first name, phase and days left, and the daily rate and dates wrapping at 360px. The card has a chevron in the top-right corner and opens round details at `/cycles/:id`. Per-member progress shows days paid out of total days and pending count. The action card links to the `/hulog` days picker with a primary **Hulog** button showing the daily amount when due, or a secondary **Log in advance** button when caught up or before the round starts. An upcoming round shows its start date until all days are logged. The logging button disappears once all round days are logged. For an accepted round before or during its logging window, the action card shows the signed-in member’s pending amount (pending days × daily rate) and a **View payment records** link to round details, including when all days are logged. Home also shows the other member’s confirmation list, the unread Changes badge, and the payout card when the round is closed.
-- Propose cycle form; pending proposal card with Accept / Decline / Cancel.
-- Cycle detail: payments list with edit/delete and status chips; mutual confirmation and decline actions; current receiver’s quiet “Give to {name}” button with confirmation while the hand-off window is open.
-- Completed cycle payout area: while awaiting full receipt, shows original pot, received or withdrawn to date, remaining amount still held by the named holder, and payout state; when a positive held balance remains (`held > 0`), it also offers a direct amount + Save withdrawal form (date and note optional; full receipt of the remaining balance explicitly labeled). For fully withdrawn, still-correctable payouts (`held = 0` without `received_at`), it keeps the balances, payout state, the receiver's full-receipt confirmation control, and undo controls for mistaken withdrawals without offering the withdrawal form. Once the receiver acknowledges receipt or the payout is auto-received, it simplifies to the pot amount and congratulations message while preserving any over-withdrawal warning and withdrawal history.
-- History: past cycles with receiver, pot, payout state, debts ("Owes ₱X") + Record repayment.
-- Group settings: members (tap your own avatar to open **Ikaw**), owner group-name and pot-location forms, invite (link + QR + revoke), join requests (Accept/Deny), **Itsura** (Auto / Light / Dark), install hint, Export CSV, sign out. Ikaw has a live preview, nickname (Google-name placeholder), Initial / Emoji / Photo choices (Photo hidden without Google avatar), 4×4 emoji grid, Auto + five color swatches, partner-color marker (still selectable), and Save through `update_profile`. Controls fit 360px and use large tap targets.
-- v1.1 Settings: enable notifications, reminder time.
+See the navigation and screen map in [section 10.4](#104-navigation-and-screens).
 
-## 6. v1.1 Push notifications (build after v1 passes acceptance)
+## 6. Web Push
 
 - Web Push with VAPID; service worker via `vite-plugin-pwa` (injectManifest). Permission requested only from a button tap. One subscription per device.
-- Edge Function `notify`, invoked by `pg_cron` every 15 minutes, deduped via `notification_log`:
+- Edge Function `notify` is designed to run every 15 minutes via the hosted cron setup and dedupe via `notification_log`. Current hosted scheduling and delivery are **unverified**.
   - Reminder at the user's `reminder_time` (Manila) if the cycle is `open` and the user's paid days (pending + confirmed) < days elapsed including today.
-  - "Confirm payment?" to the other active member for pending payments created since the last run.
+  - "Confirm payment?" to the other active member for recent pending payments.
   - "Cycle ends tomorrow" at 09:00 on end_date − 1.
   - "Payout day" at 09:00 on end_date + 1, to both.
 - iOS: show an "Add to Home Screen first" helper on iOS Safari when not in standalone mode.
 - Notifications never change state.
 
-## 7. Worked example (encode as tests)
+## 7. Worked example
 
 Owner **A**, member **B**.
 
@@ -144,14 +135,11 @@ Also test: invite reuse fails; expired and revoked invites fail; concurrent clai
 - SQL rules tested against local Supabase (`npx supabase start`; Docker is installed) using pgTAP (`supabase test db`) or a Vitest integration suite calling RPCs as two different test users. For tests, `hulog_today()` is overridden only inside the disposable test database (e.g. the test setup replaces the function); production code has no test-clock flag.
 - Manual smoke (in SETUP.md): sign in, create group, invite via QR, accept, propose/accept cycle, pay, confirm, export CSV.
 
-## 9. Deliverables
+## 9. Repository guide
 
-- Repo: `README.md` (what it is, MIT), `LICENSE` (MIT), `SETUP.md` (create Supabase project, enable Google provider + redirect URLs, run migrations, env vars, deploy to Vercel, VAPID keys for v1.1, iOS home-screen note), `AGENTS.md` (startup, commands, rules summary pointing to this spec), `.env.example`, `supabase/` migrations + tests, `src/`.
-- Local git repo with commits; no remote.
+See [SETUP.md](../SETUP.md) for local setup and manual checks, the [roadmap](ROADMAP.md) for open items, and the [decision log](decisions/spec-decision-log.md) for the original build brief and dated decisions. The local AGENTS.md governs execution and deployment.
 
-## 10. Hulog v2 — Couples Financial Companion (Custody, Ipon Goals & Abono Tracker)
-
-Hulog v2 expands the app from a single-mode paluwagan tracker into a read-only couples financial companion while keeping Paluwagan as a first-class feature. All v1 invariants hold: integer centavos (`bigint`), `hulog_today()` (`Asia/Manila`), RLS on every table with `security definer` RPCs, mutual two-person confirmation, and 360px mobile usability.
+## 10. Companion features
 
 ### 10.1 Named Wallets & Custody Transparency (`wallets` + `custody_summary`)
 
@@ -164,10 +152,10 @@ Hulog v2 expands the app from a single-mode paluwagan tracker into a read-only c
 - **Cycle wallet & custodian hand-off**:
   - `cycles` adds `wallet_id uuid not null references wallets(id)`, `pending_wallet_id uuid references wallets(id)`, and `wallet_proposed_by uuid references profiles(id)`.
   - `propose_cycle` accepts optional `p_wallet_id uuid default null` (defaults to the proposer's earliest non-archived wallet, or the group's earliest non-archived wallet; rejects archived wallets or wallets of inactive members).
-  - Auto-receive rule in `cycle_summary`: when a cycle closes (`hulog_today() > end_date`), `payout_state` is `'Received'` if `receiver_id = wallet.holder_id` or `received_at is not null`; otherwise `'Waiting for Got it'`.
+  - The closed-cycle payout state and remaining held balance follow section 3.
   - `propose_cycle_wallet(p_cycle_id, p_wallet_id)`: allowed on an `accepted` cycle while `payout_state is distinct from 'Received'`. After `end_date`, only moves between the current holder's own non-archived wallets are allowed (only `receive_payout` ends custody). On or before `end_date`, if `new_wallet.holder_id = current_wallet.holder_id` and `auth.uid() = current_wallet.holder_id`, `wallet_id` updates immediately and clears any pending wallet proposal; otherwise `pending_wallet_id = p_wallet_id` and `wallet_proposed_by = auth.uid()` are set, requiring the other active member to call `respond_cycle_wallet(p_cycle_id, 'accept' | 'decline')` (or proposer `'cancel'`). `respond_cycle_wallet` re-verifies under the cycle lock that the target wallet is non-archived, its holder is active, and the cycle is not yet received. `receive_payout` clears `pending_wallet_id` and `wallet_proposed_by`.
 - **When funds count in `custody_summary`**:
-  - `custody_summary` (`security_invoker = true`) groups by `wallet_id` and reports `paluwagan_centavos` (sum of confirmed, non-deleted `payments.amount_centavos` on `accepted` cycles where `payout_state is distinct from 'Received'`), `ipon_centavos` (per `accepted` goal where `withdrawn_at is null`: confirmed, non-deleted `savings_contributions.amount_centavos` minus active `savings_spends`, never below zero), `total_centavos = paluwagan_centavos + ipon_centavos`, and `holder_active boolean`.
+  - `custody_summary` (`security_invoker = true`) groups by `wallet_id`. It reports `paluwagan_centavos` from accepted rounds still held, net of withdrawals, and `ipon_centavos` from accepted, unwithdrawn goals (confirmed contributions less active spends, floored at zero). It also reports their sum and whether the holder is active.
   - Once a cycle is `'Received'` or a savings goal has `withdrawn_at is not null`, its funds leave `custody_summary`.
   - `payments` adds `note text not null default '' check (char_length(note) <= 140)`. Editing only `note` via `edit_payment` preserves confirmation status and writes `history`.
 
@@ -204,7 +192,7 @@ Hulog v2 expands the app from a single-mode paluwagan tracker into a read-only c
 - `abono_entries(id, group_id, kind, from_member, to_member, description, total_amount_centavos, owed_amount_centavos, entry_date, note, status, was_confirmed, created_by, last_edited_by, delete_proposed_by, created_at, confirmed_by, confirmed_at, edited_at, deleted_at)`:
   - `kind in ('expense', 'settlement')` (immutable after creation).
   - `from_member <> to_member`; both must be active members in `group_id`.
-  - For `'expense'`: `from_member` paid the merchant `total_amount_centavos > 0`, and `to_member` owes `from_member` `owed_amount_centavos` (`0 < owed_amount_centavos <= total_amount_centavos`).
+  - For `'expense'`: `from_member` paid the merchant `total_amount_centavos > 0`, and `to_member` owes `from_member` `owed_amount_centavos` (`0 <= owed_amount_centavos <= total_amount_centavos`).
   - For `'settlement'`: `from_member` (the debtor) paid `to_member` (the creditor) `owed_amount_centavos = total_amount_centavos > 0`.
   - `entry_date <= hulog_today()`.
 - **Net Abono Balance (`abono_summary` view, `security_invoker = true`)**:
@@ -217,163 +205,60 @@ Hulog v2 expands the app from a single-mode paluwagan tracker into a read-only c
   - `confirm_abono_entry(p_id)`: callable only by the active member `<> coalesce(last_edited_by, created_by)`. For a `'settlement'`, re-checks under the group lock that `owed_amount_centavos <= confirmed_net(from_member -> to_member)`.
   - `edit_abono_entry` & `respond_delete_abono_entry`: changing financial fields (`from_member`, `to_member`, `description`, `total_amount_centavos`, `owed_amount_centavos`) resets `status = 'pending'`, sets `last_edited_by = auth.uid()`, clears `confirmed_by`/`confirmed_at`/`delete_proposed_by`, and preserves `created_by` and `was_confirmed`. Editing only `note` or `entry_date` preserves confirmation. Deleting a `pending` row soft-deletes immediately; deleting a `confirmed` row sets `delete_proposed_by = auth.uid()` for two-step partner confirmation.
 
-### 10.4 Navigation & Screens (v2)
+### 10.4 Navigation and screens
 
-- **Top Header**: `hulog.` brand on left; `<NavLink to="/changes">` (`IconBell` with `aria-label` and numeric unread count badge) + `Sign out` on right.
-- **4-Tab Bottom Nav**: `Home` (`/`), `Tracker` (`/tracker`), `History` (`/history`), `Group` (`/settings`).
-- **Home**: Custody Breakdown Card (`custody_summary`), unified "Waiting for your check" confirm list, Paluwagan Round section, and Ipon Goals section (up to 3 active goals).
-- **Tracker**: Net Abono balance card with **Settle Abono** action + Shared Expense & Settlement log + `+ Add Abono`.
-- **History**: Closed Paluwagan cycles (with cycle debts/repayments) + completed/withdrawn/expired Ipon goals.
-- **Settings**: Owner pending join requests come first, followed by Grupo (avatars, profile editor, online invite QR), Pera (custody and wallets), App (theme, language, notifications), and Iba pa (Solo mode disclosure with pot mode, device-only notes and Exit/Switch control, install, CSV export, updates, sign out).
+- **Welcome and join.** Google sign-in or a device-only solo session. An invite path guides users toward sign-in and survives joining. A signed-in user without a group can create one or paste an invite. Pending, denied, and removed memberships have their own status screens.
+- **Navigation.** The header has the Hulog wordmark and a Changes bell for active members, with an unread count. Bottom tabs are Home (`/`), Expenses or Gastos (`/tracker`), History (`/history`), and Group (`/settings`).
+- **Home.** Shows the round pot and receiver, per-member day tallies, the Hulog or advance-logging action, links to payment records, and entries awaiting your check. Also shows Ipon, personal savings, Gastos, and Grupo summaries and a wishlist link. The current design uses raised card and button edges, thicker progress bars, and larger day coins.
+- **Round detail.** Shows the calendar and payment list with allowed corrections and confirmation actions. The receiver can give the payout to their partner before the round closes. A closed round awaiting receipt shows the pot, withdrawals, and remaining held balance, with recording and undo controls when allowed. The received view keeps the withdrawal history and warns if later corrections make withdrawals exceed the pot.
+- **Gastos.** Shows the Abono balance, expense and settlement forms, recurring suggestions, and an entry log with available corrections.
+- **History.** Shows closed rounds, payouts, debts and repayments, and past Ipon goals. It links to the recap. **Changes** shows group audit activity.
+- **Group.** Shows pending join requests to the owner, member avatars and profile controls, the online invite QR, wallets, appearance, language, notifications, applicable solo controls, install, CSV export, updates, and sign-out.
 
-### 10.5 Personal savings (owner decisions, 2026-10-21)
+### 10.5 Personal savings
 
-- Each active member can keep personal savings goals inside their group. Goals sync through Supabase when signed in. This ledger is separate from mutually confirmed shared ipon and shared wallet/custody totals: personal money must never be disclosed through a group-wide balance or audit feed.
-- A personal goal has `owner_id`, `group_id`, a trimmed 1–60 character title, a positive integer-centavo target, and visibility `private` (default) or `shared`. The owner can change visibility at any time. Targets are milestones; deposits can exceed the target.
-- Only the owner may create, update or soft-delete their personal goals and entries. Group and owner come from the active membership and `auth.uid()`, never client-supplied identity. A partner in the same active group may read a non-deleted shared goal and its non-deleted entries, with no write or confirmation powers. Private goals, entries, and all audit snapshots are owner-only. Switching shared to private revokes partner reads immediately at the database. Anonymous users and non-members cannot read these rows or call the write RPCs.
-- A personal entry is a deposit or withdrawal, with a positive integer-centavo amount, an entry date no later than `hulog_today()` (Asia/Manila), and an optional note up to 140 characters. Kind is immutable; amount/date/note can be corrected. Goal writes lock the goal row; entry creation, correction and soft deletion take the same goal lock before validating the resulting balance. Balances stay between zero and 10,000,000,000 centavos; amounts and targets are between 1 and 10,000,000,000 centavos. A correction/deletion that would make the current balance negative is refused.
-- `personal_savings_goals`, `personal_savings_entries`, and `personal_savings_history` all have RLS. Authenticated clients receive SELECT only and write through the explicitly granted security-definer RPCs `create_personal_goal`, `update_personal_goal`, `record_personal_entry`, and `update_personal_entry`. Each RPC pins its search path. Private helpers are not executable by API roles.
-- Goal and entry changes retain owner-only audit snapshots in `personal_savings_history`. Deletion sets `deleted_at`; it never deletes financial rows or audit history. Deleted goals remain readable by their owner for history, are hidden from partners, and reject further writes. Shared savings approval, repayment, payment and cycle lock rules are unchanged.
-- Home shows **Sariling ipon** under the shared round, with creation, deposit/withdrawal recording, owner history, and word labels alongside lock/eye icons. Partner-shared goals show the owner's name and read-only details. The existing ipon proposal form is for shared goals; personal goals use the Home section. Existing hosted `[Solo]` shared-ipon records keep their original mutual-confirmation contract; they are not silently reclassified.
-- Offline solo mode uses the same personal-goal UI and owner ledger on the device, clearly labelled as local-only. Existing local `[Solo]` goals migrate once, preserving IDs, notes, balances and prior shared visibility. New goals default private. Switching offline preview modes preserves personal records. Offline preview data is not automatically uploaded or merged into an online account.
-- Hulog records movements the user already made; recording a deposit or withdrawal never moves money.
+Each active member can create personal savings goals. Online goals sync through Supabase. Device-only solo goals stay on the device and are preserved across solo modes. Local legacy `[Solo]` goals migrate into the personal ledger. Hosted shared Ipon records with that prefix keep their existing contract.
 
-### 10.6 Monthly recap (owner decisions, 2026-10-22)
+- Goals are private by default. A partner in the same active group can read a shared, non-deleted goal and its non-deleted entries. Switching back to private revokes those reads. The owner alone can write, see audit snapshots, or read deleted goals for history. Personal amounts are excluded from group custody, Changes, and recap share cards.
+- Goals use a trimmed 1–60 character title and a positive target. Deposits may exceed the target. Entries are deposits or withdrawals with positive amounts, a Manila date through today, and an optional note of up to 140 characters. Edits can correct the amount, date, or note. Entry kind is fixed. Entry writes and corrections take the goal lock, keep the balance between zero and 10,000,000,000 centavos, and soft-delete rows.
+- The three `personal_savings_*` tables have RLS. Writes pass through `create_personal_goal`, `update_personal_goal`, `record_personal_entry`, and `update_personal_entry`. Home shows the owner's controls and any partner-shared goals as read-only.
 
-- **Month**: a calendar month in Asia/Manila. The default is the current Manila month (`hulog_today()`). Previous/next arrows move one month; the picker cannot go later than the current month, and the earliest month is the month of the group's earliest record (or the current month when there is none).
-- **Read-only and client-side**: the recap is derived from data the viewer can already read under RLS. It adds no table, view or RPC, and works in offline solo mode.
-- **Confirmed only**: only confirmed, non-deleted records count. Pending records are shown only as a count ("N pa pending") and are never added to totals.
-- **Paluwagan**: payments are dated by the Manila date of `confirmed_at`, falling back to `created_at` (the same Manila date convention the cycle screen uses for a payment); show the total and the per-member split. Payouts are cycles whose `received_at` Manila date falls in the month, each valued at that cycle's pot with its receiver.
-- **Abono**: expenses by `entry_date` (total spent and how much each member paid) and settlements by `entry_date` (total settled).
-- **Shared ipon**: confirmed contributions dated like payments (Manila date of `confirmed_at`, fallback `created_at`): total and per goal.
-- **Personal savings**: shown only to the viewer, for the viewer's own goals plus a partner's goals with `visibility = 'shared'`. Net = deposits − withdrawals by `entry_date`. A partner's private goals never appear: RLS already blocks them, and the client also filters by owner and visibility.
-- **Share card**: a PNG drawn on a canvas with the month, the group name and GROUP figures only (paluwagan paid and payouts, abono spent and settled, shared ipon saved). Personal savings are never on the card. It is shared with the Web Share API as a file when `navigator.canShare({ files })` is true, otherwise downloaded. Nothing is uploaded.
-- Amounts are integer centavos throughout and are shown with the existing peso formatter. Hulog records movements the user already made; the recap never moves money.
+### 10.6 Monthly recap
 
-### 10.7 Savings growth charts (owner decisions, 2026-10-23)
+The client builds each Manila calendar month from visible rows. Confirmed, non-deleted rows count toward totals. Pending entries are counted separately. Payments and shared contributions use the Manila date of confirmation with creation date as fallback. Payouts use the Manila date of `received_at`. Abono and personal savings use their entry dates. Personal net is deposits less withdrawals and includes only the viewer's goals and visible partner-shared goals. The PNG share card includes group figures only and uses file sharing or download on the device.
 
-- **Read-only and client-side**: charts are derived from data the viewer can already read under RLS. They add no table, view or RPC, and work in offline solo mode.
-- **Shared ipon goal page**: plots cumulative confirmed, non-deleted contributions over time as a step line, dated by the Manila date of `confirmed_at` (falling back to `created_at`, the recap convention), starting from the goal's `start_date` at zero. The goal's target is a dashed reference line. Pending contributions are not plotted.
-- **Personal goals**: a chart appears only for goals the viewer can see: the viewer's own goals, and a partner's goal only while `visibility = 'shared'`. The client filters by owner and visibility as well as relying on RLS; a partner's private goal yields no series. The balance is cumulative deposits minus withdrawals by `entry_date`, non-deleted entries only, with no floor applied, so the chart shows the real recorded balance.
-- **Chart**: hand-rolled SVG with no charting dependency, responsive down to 360px. It shows the first and last date, the current amount, and an accessible text summary ("₱X of ₱Y saved since <date>"). The y-axis spans from the lower of zero and the lowest balance up to the higher of the target and the peak. It is hidden when there are fewer than 2 data points, and it never animates.
-- Amounts are integer centavos throughout. Hulog records movements the user already made; a chart never moves money.
+### 10.7 Savings growth charts
 
-### 10.8 Streaks and goal celebration (owner decisions, 2026-10-23)
+Goal details and personal savings use client-side step charts with accessible text summaries. Shared Ipon counts confirmed contributions by Manila confirmation date, with creation date as fallback. Personal charts use visible entries dated by entry date and plot deposits less withdrawals. Charts show a target line and require at least two points.
 
-- **Read-only and client-side**: streaks and celebrations are derived from data the viewer can already read under RLS. They add no table, view, RPC or notification, and work in offline solo mode. Amounts stay integer centavos; Hulog records movements the user already made and never moves money.
-- **Paluwagan streak**: for an active member, the number of consecutive most-recent **ended** cycles (phase `ended`, ordered by `end_date` descending, then `created_at`) that the member finished clean. Counting starts at the latest ended cycle the member took part in and stops at the first cycle that was not clean.
-  - **Clean** = the member's `member_progress` row for that cycle has `debt_centavos = 0` (the §3 derived debt, repayments included) **and** `confirmed_days >= num_days` (every day paid and confirmed). So a receiver who left days unpaid, or a debtor who only cleared the debt later through repayment, did not finish a full round.
-  - A cycle with debt, or with days short, breaks the streak. Cycles the member took part in without a clean finish are never skipped.
-  - **Skipped, never breaking**: ended cycles the member was not part of, meaning there is no `member_progress` row for the member, or the cycle is a solo round (`is_solo`) saved by someone else (the observer's row there carries no real obligation).
-  - Open, upcoming, settling, proposed and declined cycles are ignored. Being behind in the open round neither adds to nor breaks the streak, and no "on track" flag is shown.
-- **Streak chip**: on the current round's member list on Home, a small chip `🔥 N rounds na buo` appears next to a member's name only when the streak is 2 or more. It is informational: no notification, no nag, no chip for solo-round observers.
-- **Goal celebration**: the first time a viewer sees a goal reached on a device, show a confetti burst and the line `Naabot na! 🎉` once.
-  - **Shared ipon goal** reached = accepted, not withdrawn, `target_amount_centavos > 0` and confirmed `saved_centavos >= target_amount_centavos`. Pending contributions never count.
-  - **Personal goal** reached = the viewer owns the goal, it is not deleted, and the owner's balance (§10.5) is at least the target. A partner's personal goal, shared or private, never celebrates for the viewer.
-  - **Memory**: per goal per device in `localStorage` under `hulog-goal-celebrated:<id>` (`ipon-<goal id>` or `personal-<goal id>`), plus session memory, so blocked storage still cannot repeat it within a session. Every storage access is try/catch.
-  - **Already reached before this shipped**: no seeding. A goal that is already reached celebrates once on first view. Ipon goals that the earlier payout-style burst already celebrated (ids `ipon-<id>` in `hulog-confetti-seen`) are treated as seen, so those do not repeat.
-  - **Reduced motion** (`prefers-reduced-motion: reduce`): no confetti. Only the `Naabot na! 🎉` text badge shows, once.
-  - Shown wherever the goal card renders (Home, ipon goal page, personal goal card); the burst is non-blocking and ignores pointer events.
+### 10.8 Streaks and goal celebration
 
-### 10.9 Round calendar (owner decisions, 2026-10-23)
+A streak counts consecutive ended rounds in which a member paid every day and owes nothing. It skips rounds the member did not participate in and shows a chip on Home from two rounds onward. Shared goal celebration uses confirmed savings against the target. A personal goal celebrates only for its owner. Celebration is remembered per device with a session fallback. Reduced motion uses a text badge.
 
-- **Read-only and client-side**: the calendar is derived from `cycle_summary` and `member_progress` rows the viewer can already read under RLS. It adds no table, view, RPC or notification, and works in offline solo mode. Dates are Asia/Manila calendar dates and "today" is `data.today` (`hulog_today()`), never the client clock. Hulog records movements the user already made; the calendar never moves money.
-- **Where**: a single collapsible block ("Round calendar") on the cycle detail screen, between the round card and the payments list. It is shown for `accepted` cycles in phase `open` or `settling` (open by default) and `ended` (collapsed, as a record). It is not shown for `upcoming`, `proposed`, `declined` or `cancelled` cycles, or when the round has no days to show.
-- **Whose calendar**: one calendar per member who owes days in the round. Both active members owe `num_days` (§4 rule 5), **including the receiver**: the receiver also pays in (the receiver's shortfall only creates no _debt_, §3). In a solo round (`is_solo`) only the saver (`receiver_id`) owes days; the observer has no calendar. With two members a two-chip toggle (first names) picks the calendar, defaulting to the viewer; with one member there is no toggle.
-- **Filled in order, not per date**: payments record a **number of days**, not specific dates (§3). The calendar therefore does **not** track which date was paid. For one member it takes the derived `confirmed_days` and `pending_days` from `member_progress` (confirmed and pending, non-deleted payments) and fills the round's days in order from `start_date`:
-  1. the first `confirmed_days` days are **Paid**;
-  2. the next `pending_days` days are **Pending** (waiting for the other member to confirm);
-  3. every remaining day **before** `data.today` is **Kulang** (missed);
-  4. every remaining day on or after `data.today` is **Darating** (upcoming).
-     Counts are clamped to the days shown, and a member without a `member_progress` row falls back to summing their non-deleted payments by status. Because of the days cap (§4 rule 5) paid + pending never exceeds `num_days`. Paying ahead therefore marks later days Paid; a late payment fills the earliest Kulang days first. The block says in one line that days fill in order.
-- **Today is not yet missed**: a day equal to `data.today` is still payable (§4 rule 5), so an unpaid today is **Darating**, shown with an outline marking today. After the round is closed (`settling`/`ended`) today is past `end_date`, so every unpaid day is Kulang, which matches the §3 debt rule.
-- **Days shown**: `start_date` through the stored `end_date`, one cell per day. After an early close (§4 rule 8a) `end_date` was moved earlier, so days after the actual `end_date` are not shown and only the paid days that fit within the shortened round are counted. Pending days are shown as Pending even after the confirm window has passed; the payments list keeps the "Unconfirmed — not counted" wording (§4 rule 6).
-- **Grid**: 7 columns, **Sunday first** (the repo has no other week convention). Days run continuously across month boundaries; the grid is padded with empty cells before the first and after the last day, and the first shown day of each month carries a small month label. Each cell shows the day number and a state mark (icon, not colour alone): a check for Paid, a clock for Pending, a cross for Kulang, a dot for Darating. Today has a heavy outline. Each cell has an `aria-label` such as "Oct 21: Paid" (with ", today" added for today).
-- **Legend**: one compact line of counts, "Paid 8 · Pending 1 · Kulang 2 · Darating 4", counting only the days shown. It uses the same marks as the cells.
-- Must work at 360px with no horizontal scroll, in light and dark. Integer days only; no animation.
+### 10.9 Round calendar
 
-### 10.10 Wishlist "Gusto natin" (owner decisions, 2026-10-23)
+Round detail shows a collapsible calendar for accepted open, settling, and ended rounds. It shows the stored start through end date and fills confirmed days first, then pending days, then unpaid days. Unpaid dates before today are marked missed, and today and later dates are upcoming. It uses a member toggle in shared rounds and a single calendar for the saver in a solo round.
 
-- **What**: one shared list per group of things the two members want to buy. It is a record only: "Nabili na" notes that someone bought the item outside Hulog. Hulog never holds, transfers or pays money. When the item is linked to a shared ipon goal, the buyer says whether the money came from that goal; if so, Hulog records the price as a spend from the goal (owner decision, 2026-11-17), so the goal shows what is really left.
-- **Table `wishlist_items`**: `id uuid pk`, `group_id` (fk `groups`), `title` text (trimmed, 1–60 characters), `price_centavos` bigint (integer centavos, 1 to 10,000,000,000), `note` text null (at most 140 characters; blank is stored as null), `linked_goal_id` uuid null (fk `savings_goals`, same group), `added_by` (fk `profiles`), `status` `'wanted'|'bought'` (default `'wanted'`), `bought_by` null, `bought_at` timestamptz null, `created_at`, `updated_at`, `deleted_at`. `status = 'bought'` if and only if `bought_by` and `bought_at` are set. At most 30 non-deleted items per group, enforced while holding a lock on the group row so two members cannot both add the 31st.
-- **Visibility**: a shared list. Both active members of the group read every non-deleted item of their group (RLS select). Nothing else is readable. Authenticated clients get SELECT only, with no insert, update or delete policies or grants; anonymous users and non-members read nothing.
-- **RPCs** (`security definer`, `set search_path = public, pg_temp`, `revoke ... from public, anon`, `grant execute ... to authenticated`; actor is `auth.uid()`; group is the caller's active group; a caller without an active membership is refused with "Active membership required"):
-  - `add_wishlist_item(p_title, p_price_centavos, p_note, p_linked_goal_id)` returns the new id; `added_by` is `auth.uid()`.
-  - `edit_wishlist_item(p_id, p_title, p_price_centavos, p_note, p_linked_goal_id)` replaces all four fields (a null note clears it, a null goal unlinks). Either member may edit, only while `status = 'wanted'`.
-  - `set_wishlist_bought(p_id, p_bought boolean, p_from_goal boolean default false)`: either member. `true` sets `status = 'bought'`, `bought_by = auth.uid()`, `bought_at = now()`; `false` returns it to `'wanted'` and clears both. Setting the state it already has changes nothing, so the original buyer is kept. With `p_from_goal = true` (only when marking bought) the item must have a linked goal that is `accepted`, not withdrawn and with no withdrawal proposed, and the goal's money left (confirmed contributions minus active spends) must be at least the price; then one `savings_spends` row for the price is inserted. Undoing bought voids the item's active spend (refused once the goal is withdrawn). The old two-argument signature is dropped.
-  - `delete_wishlist_item(p_id)`: either member; soft delete (`deleted_at`), also allowed for bought items. A deleted item cannot be changed again.
-  - A linked goal must be a shared ipon goal of the same group that is `proposed` or `accepted` and not withdrawn; otherwise the RPC fails. Personal savings goals cannot be linked, so private money stays private.
-- **History**: item rows use the same group audit trigger (`private.audit()`) as the abono and ipon tables, so adds, edits, bought toggles and deletes appear in the group's Changes feed with before/after snapshots. This is appropriate because the list is shared by both members by design. Rows are never hard-deleted.
-- **Goal spends (`savings_spends`)**: `id`, `group_id`, `goal_id` (fk `savings_goals`), `wishlist_item_id` null (fk `wishlist_items`; at most one active spend per item), `amount_centavos > 0`, `spend_date` (Manila today), `created_by`, `created_at`, `voided_by`, `voided_at` (both set or both null). Append-only evidence like `payout_withdrawals`: RLS select for the active group, SELECT-only grant, no client writes, audited by `private.audit()` so the partner sees it in Changes. `savings_goal_summary` adds `spent_centavos` (sum of active spends); `saved_centavos` stays the confirmed contributed total, so goal progress and completion are unchanged. The money still in a goal is `greatest(0, saved_centavos - spent_centavos)`; goal cards show that amount and "₱X spent" when there are spends.
-- **Linked goal display**: an item with a linked goal shows that goal's progress: the money left in the goal (confirmed `saved_centavos` minus active spends) against this item's price, as "₱X of ₱Y". When saved is at least the price it reads "kaya na!". Pending contributions never count. If the goal is later withdrawn or no longer visible, the link stays stored but no progress is shown.
-- **Screens**: Home gets one compact card ("Gusto natin", with the open-item count) linking to `/wishlist`. The wishlist screen lists wanted items first (oldest first) then bought items, each with price, note, linked-goal progress, who added it, a "Nabili na" toggle, edit and delete (with a simple confirm). The add/edit form has title, price, note and an optional shared ipon goal select. Works at 360px, in light and dark, and in all three languages.
-- **Offline solo mode** implements the same four RPCs and the same validation on the device, labelled local-only like the other solo records. The app reads `wishlist_items` with the optional-relation loader so it works before the migration is live.
+### 10.10 Wishlist
 
-### 10.11 Offline recording (owner decisions, 2026-10-23)
+Both members can create, edit wanted items, mark items bought, and soft-delete. The shared list holds up to 30 non-deleted items. Items can link to a shared Ipon goal. Marking an item bought can record a spend from its accepted goal under the goal lock when funds are sufficient and withdrawal is idle. Undo soft-voids the spend while the goal is unwithdrawn. Goal progress uses confirmed contributions. Remaining cash and custody subtract active spends. Hosted application of the goal-spend migration is **unverified**.
 
-- **What**: a paluwagan hulog, an abono expense or an abono settlement entered without a connection waits on the device and is written to the server when the connection returns. A waiting entry is only a record that has not been written yet: it is not a payment, it moves no money, and Hulog still never holds or transfers any.
-- **Why the server is involved**: a retry after a lost response (the request reached Postgres, the reply did not reach the phone) would otherwise record the payment twice. Exactly-once therefore needs an idempotency key on the write RPCs, not only a client queue.
-- **Schema**: `payments.client_request_id uuid null` and `abono_entries.client_request_id uuid null`, each with a unique partial index on `(created_by, client_request_id) where client_request_id is not null`. The key is scoped to the caller, so two users can never collide. The index includes soft-deleted rows, so a deleted record stays the answer to its own key and a late retry cannot bring it back. Rows without a key (older rows, and calls that omit it) are never deduplicated.
-- **RPCs** (`security definer`, `set search_path = public, pg_temp`, `revoke ... from public, anon`, `grant execute ... to authenticated`; the actor is `auth.uid()`):
-  - `record_payment(p_cycle_id, p_days, p_note, p_client_request_id default null)` replaces the 3-argument form, which is dropped so no stale overload stays executable. The 2-argument form from v2 stays and reaches the new function with no key.
-  - `record_abono_entry(p_kind, p_from_member, p_to_member, p_description, p_total_amount_centavos, p_owed_amount_centavos, p_entry_date, p_note, p_client_request_id)` is a new 9-argument form with no defaults. The 8-argument form stays as a thin wrapper (same defaults, no key). Keeping both without defaults on the new one means a request never matches two overloads. Over the API a keyed `record_payment` call must send `p_note` and a keyed `record_abono_entry` call must send all nine arguments.
-  - Inside the existing lock (cycle row for payments, group row for abono), before any other check: if the caller already has a row with that key, return its id and write nothing. A key already used for another cycle (or group) raises `Request id already used`. Otherwise every existing rule runs unchanged for a first insert, and the insert is guarded so that a unique violation on the key returns the existing row instead of failing.
-  - The replay check comes first on purpose: the replay of a request that already landed must still return it after the cap is full, after the window has closed, or when a settlement now counts itself as pending. A new key is always judged fresh.
-- **Rules are judged at sync time**: the payment window (§4 rule 5), the day cap, membership, the settlement cap and the future-date check are all evaluated by the server when the request runs, against `hulog_today()`. A queued entry that no longer fits (the round closed, the day cap filled) is rejected then and shown as failed; nothing is bent to make it fit. The abono `entry_date` is the date the user saw (`data.today`, itself from `hulog_today()`) when the entry was made.
-- **Outbox** (client only, `localStorage`, every access try/catch): items `{id, kind: 'payment' | 'abono', args, createdAt, state: 'queued' | 'sending' | 'failed', error?}` stored per signed-in user id.
-  - The item `id` is the `client_request_id`. It is generated once when the entry is first sent or queued and is reused unchanged on every retry. Online submits send a key too, so a double-tap dedupes.
-  - Enqueue happens only when the browser reports offline (`navigator.onLine === false`) or the call fails with a network error. A rule error from the server is shown as an error and is never queued.
-  - Flush on `online`, window focus and app load: sequential, one flush at a time (`navigator.locks` when available, otherwise an in-memory flag). Success removes the item and reloads data. A rule error marks the item `failed` with the server's message, keeps it for "Try again" (same key, so it cannot record twice) or Discard and is never retried automatically. A network error, a temporary server error (connection, timeout, deadlock) or an invalid session leaves it queued. Before each send the live session user must equal the queue owner, otherwise the flush stops.
-  - A queue belongs to one user id; a different signed-in user never sends it. Solo mode has no outbox: `src/solo.ts` accepts and ignores the key and everything is local already.
-- **UI**: while offline the Record and abono buttons read "I-save muna (offline)" and the confirmation says it will sync. Home shows one compact strip "N hindi pa naka-sync" with "Sync now" and, for each failed item, its reason, Try again and Discard. Waiting entries are never part of the pot, debt, tallies or totals until the server has written them and the partner has confirmed them as usual.
-- **Out of scope**: offline edits, confirms, deletes, ipon contributions and personal savings. No Background Sync API (not available on iOS).
-- **Owner phone check**: airplane mode, record a hulog, see it marked unsynced, go back online, and it appears once on both phones and can be confirmed.
+### 10.11 Offline recording
 
-### 10.12 Year in review (owner decisions, 2026-10-23)
+New paluwagan payments, expenses, and settlements can wait in a device outbox keyed by the signed-in user. Retries reuse the client request ID. The scoped RPC returns a previously created row for a replay and evaluates new records against server rules at sync time. The app flushes on reconnection, focus, and startup, and offers retry or discard for rule errors. Queued records contribute to balances only after normal server recording and confirmation. Solo writes already stay local.
 
-- **What**: the recap screen (§10.6) gets a Month / Year toggle. Year mode shows one Manila calendar year (January to December, Asia/Manila) with the same figures and rules as a month. It is read-only, client-side, adds no table, view or RPC, and works in offline solo mode.
-- **One set of rules**: the year is built by adding up the twelve month recaps from the same `buildRecap`, so the rules are not written twice: confirmed and non-deleted records only, paluwagan and ipon dated by the Manila date of `confirmed_at` (fallback `created_at`), payouts by the Manila date of `received_at`, abono by `entry_date`, and pending records only as a count ("N pa pending"), summed over the year. A record confirmed at 2026-12-31T16:30Z is 2027-01-01 in Manila and belongs to 2027.
-- **Personal savings**: shown only to the viewer, for the viewer's own goals plus a partner's goals with `visibility = 'shared'`, with the year's net per goal. A partner's private goals never appear.
-- **Picker**: previous/next year arrows; switching to Year starts at the year of the month on screen. The earliest year is the year of the group's earliest record (or the current year when there is none); the picker cannot go past the current Manila year.
-- **Per-month bars**: a compact list of hand-rolled bars (no chart library), one row per month from the earliest month with records up to the current month. Each bar is the group total moved that month: paluwagan paid in + abono spent + shared ipon saved. Payouts and settlements are not added, because a payout hands back money already counted as paid in and a settlement pays back an expense already counted as spent. A bar is scaled to the busiest month and is at least 3% wide when the month is not empty. A "best month" line names the month with the highest total (the earliest wins a tie) and is omitted when nothing moved.
-- **Share card**: the same card with the year ("2026") as its title, GROUP figures only (paluwagan paid and payouts, abono spent and settled, shared ipon saved). Personal savings and the per-month list are never on the card. The file is named `hulog-recap-2026.png`.
-- Amounts are integer centavos and use the existing peso formatter. Works at 360px, in light and dark, and in all three languages. Hulog records movements the user already made; the recap never moves money.
-- **Owner phone check**: open Recap, tap "Taon", step back a year, see the bars and the best month, share the card and confirm it shows no personal savings.
+### 10.12 Year in review
 
-### 10.13 Recurring bills suggestions (owner decisions, 2026-10-23)
+Recap has Month and Year views. The year sums the twelve Manila months using monthly rules. The per-month bars add paluwagan paid, Abono spent, and shared Ipon saved. The strongest month uses the earliest in a tie. The separate PNG uses group totals only.
 
-- **What**: on the Gastos (abono) screen, above "Add shared expense", Hulog offers up to three bills that keep coming back, one compact row each: "Kuryente ~₱2,450 — i-record?". It is client-only: no table, RPC or migration, and it works in offline solo mode. It only suggests; it never records anything.
-- **A suggestion** is a bill seen on a confirmed, non-deleted `expense` (settlements are ignored) with the same normalized description (trimmed, case-folded, runs of whitespace collapsed) and the same payer (`from_member`), dated in at least two different months among the three whole Manila months before the current one (for example July, August and September when today is in October). The current month is never part of that window. Pending and deleted entries are not past sightings.
-- **Not yet recorded**: a bill is hidden while the current Manila month already has a non-deleted expense with the same payer and description, pending ones included (so the row does not return right after the user records it and before the partner confirms). A deleted entry does not hide it.
-- **Amount**: the median of the totals of the matching past entries in integer centavos (an even count averages the middle two, rounded half up). The partner's share is pre-filled in the same proportion as the most recent matching entry, rounded half up to the centavo and kept between 1 centavo and the total.
-- **Tapping a row** opens the existing add form pre-filled with description (the newest spelling), total, payer and the partner's share, dated today. The user still taps "Record expense"; nothing is recorded automatically and the usual server rules apply.
-- **Order**: bills seen in more months first, then the most recently seen, then by key; at most three rows. Only bills paid by one of the two members are offered, filtered before the cut to three. Opening a suggestion gives the form a fresh request key (§10.11). Rows are hidden while the add form is open.
-- **"Huwag na"** hides that suggestion until the end of the month. It is stored on this device only (`localStorage`, every access in try/catch) per signed-in user as `{month, keys}`; a new month starts empty, and if storage fails the row still hides for this session.
-- Known limit: a bill recorded this month but dated in an earlier month does not count as recorded this month, so it stays suggested until the user taps "Huwag na".
-- Works at 360px (the row wraps, the skip button stays tappable), in light and dark, and in all three languages.
-- **Owner phone check**: with an expense recorded and confirmed in two earlier months, open Gastos, see the suggestion, tap it, check the pre-filled form, record it and see the row disappear; on another suggestion tap "Huwag na".
+### 10.13 Recurring bills
 
-### 10.14 Payment proof reference (owner decisions, 2026-10-23)
+Gastos suggests up to three recurring expenses by normalized description and payer. Suggestions need confirmed expenses in at least two of the previous three complete Manila months. An expense already recorded in the current month hides its suggestion, even while pending. Taking a suggestion prefills the form with the median amount and the latest split proportion. Users still submit the expense. Dismissal lasts through the current month on the device.
 
-- **What**: an optional e-wallet reference number (GCash or Maya "ref no.") on a paluwagan payment and on an abono entry (expense or settlement), so the partner can match it against their own wallet when confirming. Hulog still only records money: the reference is text, nothing is verified or moved.
-- **Data**: `proof_ref text null` on `payments` and `abono_entries`, with a check that it is trimmed, 4 to 40 characters, and only letters, digits, spaces and dashes (`[A-Za-z0-9 -]`). Account numbers, PINs and passwords are not what this field is for, and the form says so: "Ref no. lang — huwag ilagay ang account number o PIN".
-- **Record**: `record_payment` and `record_abono_entry` gain an optional `p_proof_ref`. Migration `20261023000300_payment_proof_ref.sql` adds the new signatures (`record_payment(uuid, integer, text, uuid, text)` and the 10-argument `record_abono_entry`) as overloads without defaults, so PostgREST, which picks an overload from the argument names, never sees two matches, and keeps the existing 4-argument and 9-argument forms (and the 8-argument abono form) as thin wrappers that pass no reference. A blank reference is stored as null; an invalid one raises "Reference must be 4 to 40 letters, numbers, spaces or dashes" and writes nothing. A replayed request key returns the original row and never changes its reference (§10.11).
-- **Edit**: `edit_payment` and `edit_abono_entry` gain `p_proof_ref` the same way. `null` leaves the reference alone and an empty string clears it. A change is allowed only for the creator and only while the entry is `pending`; anyone else, or a confirmed entry, raises "Reference can only be changed by its creator while pending". Sending the unchanged value is always fine. Changing only the reference is not a money change, so it does not reset the partner's confirmation or add a pending step. All other edit rules are unchanged.
-- **Who sees it**: the existing RLS and table grants. The reference is a column of rows members of the group already read; outsiders and anon read nothing. It is shown as "Ref …" under the entry on Home (waiting for your check), the round's payment list and the Gastos entry list, so the partner sees it when confirming.
-- **UI**: one optional "Ref no." field under the note on Record, the Gastos add form and the settlement form, and in the edit forms only for the creator while pending. The note field keeps its meaning; its label no longer asks for a ref #. Works at 360px, in light and dark, and in all three languages.
-- **Offline and solo**: the outbox sends `p_proof_ref` only when there is a reference (blank is left out) and keeps it on queued records. Edits that carry a reference send every argument of the new overload, with `null` meaning "leave as is". `src/solo.ts` mirrors the validation and the creator-while-pending rule; solo records are confirmed immediately, so their reference is fixed at creation.
-- **Not in scope**: showing references in the history diff screen or in exports; verifying a reference against GCash or Maya.
-- **Owner phone check**: on one phone record a hulog with a ref no.; on the other phone open Home, see "Ref …" under the waiting hulog and confirm it. Record an expense with a ref, edit the ref while pending, and check that it can no longer be edited after the partner confirms.
+### 10.14 Payment proof reference
 
-### 10.15 Custom abono split (owner decisions, 2026-10-23)
+Round payments, expenses, and settlements accept an optional trimmed GCash or Maya reference of 4–40 letters, digits, spaces, or dashes. The creator can change it while pending. The other member can see it when confirming. Changing the reference alone preserves financial fields and confirmation status. Offline records carry the reference to sync. Hulog stores the text and has no provider verification.
 
-- **What**: when adding or correcting a shared expense on the Gastos screen, the split is no longer only 50/50 or all-theirs. One compact row of presets sits above the share field: "50/50", "Ako lahat", "Siya lahat" and "Custom %". The share field stays editable; typing in it drops the preset.
-- **Server check first**: before this change `record_abono_entry` and `edit_abono_entry` (and the table check) required the share, `owed_amount_centavos`, to be at least 1 centavo, so "Ako lahat" could not be recorded. Migration `20261023000400_abono_custom_split.sql` allows `0 <= owed <= total` for an expense under the existing group lock and rules and replaces the table check with `abono_entries_split_check`. Total must still be above 0. A settlement still moves a positive amount and its total must equal that amount ("Settlement amount must be greater than 0"). Signatures, wrappers, grants, replay and the confirmation rules are unchanged; a confirmed entry whose share is edited still goes back to pending for the partner. Messages: "Owed amount must be 0 or more and not exceed total amount" and "Total amount must be greater than 0".
-- **Meaning of the share**: the amount the member who did not pay owes the one who paid, in integer centavos. The remainder stays with the payer.
-- **Presets** (relative to who paid): "Ako lahat" means the whole expense is mine, so the share is 0 if I paid and the total if my partner paid; "Siya lahat" is the reverse (the total if I paid, 0 if my partner paid); "50/50" is the total times 50%; "Custom %" is the share of the member who did not pay, as a percent with up to two decimals from 0 to 100. The field follows the total and the payer while a preset is chosen.
-- **Rounding**: the share is the total times the percent, rounded half up to the centavo; the payer takes the remainder, so the two parts always add up to the total exactly. Examples: ₱100.01 at 33% is ₱33.00 for the other member and ₱67.01 for the payer; ₱100.01 at 50/50 is ₱50.01 for the other member and ₱50.00 for the payer. All of it is integer arithmetic (BigInt), never floating point.
-- **A zero share** is a normal pending entry the partner confirms; it adds nothing to the net balance. On Home it shows the total with "Walang utang"; in the list it reads "Walang utang sa ₱245.00".
-- **Recurring bills** (§10.13): the suggestion pre-fills the latest matching split, and a past share of 0 stays 0 (a scaled share otherwise stays between 1 centavo and the total).
-- Offline and solo: the outbox is unchanged (same arguments); `src/solo.ts` already accepted any share, so a zero share works there too.
-- Works at 360px (the chips wrap), in light and dark, and in all three languages.
-- **Owner phone check**: Gastos, add an expense of ₱100.01, tap "Custom %", enter 33 and check the share reads ₱33.00; tap "Ako lahat" and check ₱0.00, then record it; the partner should see it under "Waiting for your check" as ₱100.01 with "Walang utang" and be able to confirm it.
+### 10.15 Custom Abono split
+
+Expense splits offer 50/50, all mine, all theirs, and a custom percentage from 0 to 100 with two decimal places. The share is rounded half up to the centavo, and the payer takes the remainder. Editing the share directly clears the preset. A zero share is valid and confirmable for expenses. Settlements require positive amounts. Recurring suggestions preserve a previous zero share.
