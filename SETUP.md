@@ -69,8 +69,11 @@ Use HTTPS in production for service workers and clipboard support.
 ### Web Push
 
 Shortcut: `scripts/setup-push.ps1 -ProjectRef <project-ref>` (after
-`npx supabase login`) generates the keys and secrets, deploys `notify`, and
-copies the step 3 SQL to the clipboard. The manual steps follow.
+`npx supabase login`) generates the VAPID keys and cron secret, sets them as
+Edge Function secrets, deploys `notify`, copies the filled-in step 3 SQL to the
+clipboard, and prints the public key for `VITE_VAPID_PUBLIC_KEY`. You still
+apply the step 2 migration, run the copied SQL, and set the frontend key
+yourself. The manual steps follow.
 
 1. Generate a VAPID keypair with `npx web-push generate-vapid-keys`. Copy the
    public key to `VITE_VAPID_PUBLIC_KEY` in the frontend environment. Keep the
