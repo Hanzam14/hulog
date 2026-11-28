@@ -159,6 +159,9 @@ select ok(exists(select 1 from history where entity='payout_withdrawals' and ent
 select ok(exists(select 1 from history where entity='payout_withdrawals' and entity_id=pg_temp.withdrawal_id('first partial') and action='update' and actor_id='73000000-0000-0000-0000-000000000001'),'History records soft void without deleting evidence');
 select lives_ok($$select record_payout_withdrawal(pg_temp.cid('correction'),10000,'correction test')$$,'Full payout can precede a later payment correction');
 select edit_payment('73000000-0000-0000-0000-000000000050',1,true);
+select pg_temp.actor(1);
+select respond_delete_payment('73000000-0000-0000-0000-000000000050','accept');
+select pg_temp.actor(2);
 select is((select pot_centavos from cycle_summary where id=pg_temp.cid('correction')),5000::bigint,'Payment correction updates the source pot');
 select is((select withdrawn_centavos from cycle_summary where id=pg_temp.cid('correction')),10000::bigint,'Payment correction retains withdrawal history');
 select is((select held_centavos from cycle_summary where id=pg_temp.cid('correction')),0::bigint,'Payment correction never produces negative held custody');

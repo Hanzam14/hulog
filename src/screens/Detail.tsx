@@ -193,11 +193,13 @@ export default function Detail({ data, user, run, busy }: ViewProps) {
                     <span className="chip">
                       {p.deleted_at
                         ? t("Deleted")
-                        : p.status === "pending" &&
-                            c.phase === "ended" &&
-                            !p.was_confirmed
-                          ? t("Unconfirmed — not counted")
-                          : label(p.status)}
+                        : p.delete_proposed_by
+                          ? t("Deletion requested")
+                          : p.status === "pending" &&
+                              c.phase === "ended" &&
+                              !p.was_confirmed
+                            ? t("Unconfirmed — not counted")
+                            : label(p.status)}
                     </span>
                   </>
                 ) : null}
@@ -223,33 +225,88 @@ export default function Detail({ data, user, run, busy }: ViewProps) {
                     >
                       {t("Edit days")}
                     </button>
-                    <button
-                      className="quiet danger"
-                      disabled={busy}
-                      onClick={() => {
-                        if (
-                          window.confirm(
-                            t(
-                              "Delete this payment record? The change stays in history.",
-                            ),
+                    {!p.delete_proposed_by && (
+                      <button
+                        className="quiet danger"
+                        disabled={busy}
+                        onClick={() => {
+                          if (
+                            window.confirm(
+                              t(
+                                "Delete this payment record? The change stays in history.",
+                              ),
+                            )
                           )
-                        )
+                            void run(() =>
+                              rpc("edit_payment", {
+                                p_id: p.id,
+                                p_delete: true,
+                              }),
+                            );
+                        }}
+                      >
+                        {t("Delete")}
+                      </button>
+                    )}
+                    {(p.last_edited_by ?? p.member_id) !== user &&
+                      p.status === "pending" &&
+                      !p.delete_proposed_by && (
+                        <PendingPaymentActions
+                          id={p.id}
+                          memberName={name(data, p.member_id)}
+                          amount={p.amount_centavos}
+                          allowed={c.phase !== "ended" || p.was_confirmed}
+                          busy={busy}
+                          run={run}
+                        />
+                      )}
+                    {p.delete_proposed_by && p.delete_proposed_by !== user && (
+                      <>
+                        <button
+                          className="secondary"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(() =>
+                              rpc("respond_delete_payment", {
+                                p_id: p.id,
+                                p_action: "decline",
+                              }),
+                            )
+                          }
+                        >
+                          {t("Keep")}
+                        </button>
+                        <button
+                          className="secondary danger"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(() =>
+                              rpc("respond_delete_payment", {
+                                p_id: p.id,
+                                p_action: "accept",
+                              }),
+                            )
+                          }
+                        >
+                          {t("Delete")}
+                        </button>
+                      </>
+                    )}
+                    {p.delete_proposed_by === user && (
+                      <button
+                        className="quiet"
+                        disabled={busy}
+                        onClick={() =>
                           void run(() =>
-                            rpc("edit_payment", { p_id: p.id, p_delete: true }),
-                          );
-                      }}
-                    >
-                      {t("Delete")}
-                    </button>
-                    {p.member_id !== user && p.status === "pending" && (
-                      <PendingPaymentActions
-                        id={p.id}
-                        memberName={name(data, p.member_id)}
-                        amount={p.amount_centavos}
-                        allowed={c.phase !== "ended" || p.was_confirmed}
-                        busy={busy}
-                        run={run}
-                      />
+                            rpc("respond_delete_payment", {
+                              p_id: p.id,
+                              p_action: "cancel",
+                            }),
+                          )
+                        }
+                      >
+                        {t("Cancel delete")}
+                      </button>
                     )}
                   </div>
                   {editing === p.id && (

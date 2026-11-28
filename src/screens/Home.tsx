@@ -40,7 +40,19 @@ export default function Home(props: ViewProps) {
   );
   const c = live ?? cycles.find((c) => c.status === "accepted");
   const waiting = data.payments.filter(
-    (p) => p.status === "pending" && !p.deleted_at && p.member_id !== user,
+    (p) =>
+      p.status === "pending" &&
+      !p.deleted_at &&
+      !p.delete_proposed_by &&
+      (p.last_edited_by ?? p.member_id) !== user,
+  );
+  const deleteProposedPayments = data.payments.filter(
+    (p) =>
+      !p.deleted_at && p.delete_proposed_by && p.delete_proposed_by !== user,
+  );
+  const deleteProposedRepayments = data.repayments.filter(
+    (r) =>
+      !r.deleted_at && r.delete_proposed_by && r.delete_proposed_by !== user,
   );
 
   const pendingContributions = (data.savingsContributions ?? []).filter(
@@ -123,6 +135,143 @@ export default function Home(props: ViewProps) {
             busy={busy}
             run={run}
           />
+        </div>
+      ),
+    });
+  }
+
+  for (const p of deleteProposedPayments) {
+    const cycle = data.cycles.find((x) => x.id === p.cycle_id);
+    if (!cycle) continue;
+    confirmItems.push({
+      key: `p-del-${p.id}`,
+      urgent: true,
+      node: (
+        <div
+          className="sticker confirm urgent"
+          key={p.id}
+          style={{ flexWrap: "wrap" }}
+        >
+          <Avatar data={data} id={p.delete_proposed_by!} />
+          <div style={{ minWidth: "140px" }}>
+            <strong>{money(p.amount_centavos)}</strong>
+            <Link to={`/cycles/${cycle.id}`} className="muted">
+              {t("round")} {shortDate(cycle.start_date)} →{" "}
+              {shortDate(cycle.end_date)}
+            </Link>
+            <small>{t("Deletion requested")}</small>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              flex: "0 0 auto",
+              gap: "8px",
+              alignItems: "center",
+              marginLeft: "auto",
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              className="secondary"
+              aria-label={t("Cancel delete")}
+              title={t("Cancel delete")}
+              disabled={busy}
+              onClick={() =>
+                void run(() =>
+                  rpc("respond_delete_payment", {
+                    p_id: p.id,
+                    p_action: "decline",
+                  }),
+                )
+              }
+            >
+              {t("Keep")}
+            </button>
+            <button
+              className="secondary danger"
+              aria-label={t("Confirm delete")}
+              title={t("Confirm delete")}
+              disabled={busy}
+              onClick={() =>
+                void run(() =>
+                  rpc("respond_delete_payment", {
+                    p_id: p.id,
+                    p_action: "accept",
+                  }),
+                )
+              }
+            >
+              {t("Delete")}
+            </button>
+          </div>
+        </div>
+      ),
+    });
+  }
+
+  for (const r of deleteProposedRepayments) {
+    const cycle = data.cycles.find((x) => x.id === r.cycle_id);
+    if (!cycle) continue;
+    confirmItems.push({
+      key: `r-del-${r.id}`,
+      urgent: true,
+      node: (
+        <div
+          className="sticker confirm urgent"
+          key={r.id}
+          style={{ flexWrap: "wrap" }}
+        >
+          <Avatar data={data} id={r.delete_proposed_by!} />
+          <div style={{ minWidth: "140px" }}>
+            <strong>{money(r.amount_centavos)}</strong>
+            <Link to="/history" className="muted">
+              {name(data, r.debtor_id)} → {name(data, r.creditor_id)}
+            </Link>
+            <small>{t("Deletion requested")}</small>
+          </div>
+          <div
+            style={{
+              display: "flex",
+              flex: "0 0 auto",
+              gap: "8px",
+              alignItems: "center",
+              marginLeft: "auto",
+              flexWrap: "wrap",
+            }}
+          >
+            <button
+              className="secondary"
+              aria-label={t("Cancel delete")}
+              title={t("Cancel delete")}
+              disabled={busy}
+              onClick={() =>
+                void run(() =>
+                  rpc("respond_delete_repayment", {
+                    p_id: r.id,
+                    p_action: "decline",
+                  }),
+                )
+              }
+            >
+              {t("Keep")}
+            </button>
+            <button
+              className="secondary danger"
+              aria-label={t("Confirm delete")}
+              title={t("Confirm delete")}
+              disabled={busy}
+              onClick={() =>
+                void run(() =>
+                  rpc("respond_delete_repayment", {
+                    p_id: r.id,
+                    p_action: "accept",
+                  }),
+                )
+              }
+            >
+              {t("Delete")}
+            </button>
+          </div>
         </div>
       ),
     });
