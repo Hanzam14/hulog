@@ -173,8 +173,8 @@ export default function Home(props: ViewProps) {
           >
             <button
               className="secondary"
-              aria-label={t("Cancel delete")}
-              title={t("Cancel delete")}
+              aria-label={t("Keep")}
+              title={t("Keep")}
               disabled={busy}
               onClick={() =>
                 void run(() =>
@@ -241,8 +241,8 @@ export default function Home(props: ViewProps) {
           >
             <button
               className="secondary"
-              aria-label={t("Cancel delete")}
-              title={t("Cancel delete")}
+              aria-label={t("Keep")}
+              title={t("Keep")}
               disabled={busy}
               onClick={() =>
                 void run(() =>
@@ -381,8 +381,8 @@ export default function Home(props: ViewProps) {
           >
             <button
               className="secondary"
-              aria-label={t("Cancel delete")}
-              title={t("Cancel delete")}
+              aria-label={t("Keep")}
+              title={t("Keep")}
               disabled={busy}
               onClick={() =>
                 void run(() =>
@@ -510,8 +510,8 @@ export default function Home(props: ViewProps) {
           >
             <button
               className="secondary"
-              aria-label={t("Cancel delete")}
-              title={t("Cancel delete")}
+              aria-label={t("Keep")}
+              title={t("Keep")}
               disabled={busy}
               onClick={() =>
                 void run(() =>
