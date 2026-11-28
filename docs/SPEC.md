@@ -2,7 +2,7 @@
 
 Hulog is an open-source (MIT) PWA for tracking a two-person "paluwagan": both members pay a fixed amount per day into a pot for N days; at the end one member receives the whole pot; the next cycle (possibly different terms) usually goes to the other member.
 
-The app **records** money and never holds, transfers, or pays it out. The behavior below is checked against the app and migrations at `4016754`. Hosted or device behavior without direct evidence is marked **unverified**.
+The app **records** money and never holds, transfers, or pays it out. The behavior below is checked against the app and migrations in this repository (latest migration `20261128000200_p2_hardening.sql`). Hosted or device behavior without direct evidence is marked **unverified**.
 
 ## 1. Stack and constraints
 
