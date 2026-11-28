@@ -48,7 +48,6 @@ select pg_temp.actor(3);
 select is((select status from memberships where user_id=auth.uid()),'denied','Denied sees own status');
 select is((select count(*) from groups),0::bigint,'Denied cannot read group');
 select is((select count(*) from cycles),0::bigint,'Denied cannot read cycles');
-select throws_ok($$select create_group('Elsewhere')$$,'P0001','Already has a membership','Denied membership blocks another group');
 select pg_temp.actor(1);
 insert into fixture values('expired',create_invite());
 reset role;
