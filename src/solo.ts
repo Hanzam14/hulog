@@ -1005,6 +1005,8 @@ export async function soloRpc(
         note: ((args.p_note as string) || "").trim(),
         proof_ref: cleanProofRef(args.p_proof_ref),
         created_by: uid,
+        last_edited_by: null,
+        delete_proposed_by: null,
         status: "confirmed",
         was_confirmed: true,
         created_at: new Date().toISOString(),
@@ -1056,6 +1058,22 @@ export async function soloRpc(
       if (payment) {
         payment.status = "confirmed";
         payment.was_confirmed = true;
+        payment.delete_proposed_by = null;
+      }
+      saveRawSoloSnapshot(snapshot);
+      return true;
+    }
+
+    case "respond_delete_payment": {
+      const payment = snapshot.payments.find((p) => p.id === args.p_id);
+      if (payment) {
+        const action = args.p_action as string;
+        if (action === "decline" || action === "cancel") {
+          payment.delete_proposed_by = null;
+        } else {
+          payment.deleted_at = new Date().toISOString();
+          payment.delete_proposed_by = null;
+        }
       }
       saveRawSoloSnapshot(snapshot);
       return true;
@@ -1543,6 +1561,7 @@ export async function soloRpc(
     case "record_repayment":
     case "confirm_repayment":
     case "edit_repayment":
+    case "respond_delete_repayment":
       return true;
 
     default:

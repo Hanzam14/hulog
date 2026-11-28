@@ -184,21 +184,32 @@ export default function History({ data, user, run, busy }: ViewProps) {
                 <p>
                   {money(r.amount_centavos)}
                   <br />
-                  {r.deleted_at ? t("Deleted") : label(r.status)}
+                  {r.deleted_at
+                    ? t("Deleted")
+                    : r.delete_proposed_by
+                      ? t("Deletion requested")
+                      : label(r.status)}
                 </p>
                 {!r.deleted_at && (
                   <>
                     <div className="actions">
-                      {r.status === "pending" && r.creditor_id === user && (
-                        <button
-                          disabled={busy}
-                          onClick={() =>
-                            run(() => rpc("confirm_repayment", { p_id: r.id }))
-                          }
-                        >
-                          {t("Confirm repayment")}
-                        </button>
-                      )}
+                      {r.status === "pending" &&
+                        !r.delete_proposed_by &&
+                        (r.last_edited_by
+                          ? r.last_edited_by !== user &&
+                            (r.creditor_id === user || r.debtor_id === user)
+                          : r.creditor_id === user) && (
+                          <button
+                            disabled={busy}
+                            onClick={() =>
+                              run(() =>
+                                rpc("confirm_repayment", { p_id: r.id }),
+                              )
+                            }
+                          >
+                            {t("Confirm repayment")}
+                          </button>
+                        )}
                       <button
                         className="quiet"
                         disabled={busy}
@@ -208,23 +219,74 @@ export default function History({ data, user, run, busy }: ViewProps) {
                       >
                         {t("Edit amount")}
                       </button>
-                      <button
-                        className="quiet danger"
-                        disabled={busy}
-                        onClick={() => {
-                          if (
-                            window.confirm(t("Delete this repayment record?"))
-                          )
+                      {!r.delete_proposed_by && (
+                        <button
+                          className="quiet danger"
+                          disabled={busy}
+                          onClick={() => {
+                            if (
+                              window.confirm(t("Delete this repayment record?"))
+                            )
+                              void run(() =>
+                                rpc("edit_repayment", {
+                                  p_id: r.id,
+                                  p_delete: true,
+                                }),
+                              );
+                          }}
+                        >
+                          {t("Delete")}
+                        </button>
+                      )}
+                      {r.delete_proposed_by &&
+                        r.delete_proposed_by !== user && (
+                          <>
+                            <button
+                              className="secondary"
+                              disabled={busy}
+                              onClick={() =>
+                                void run(() =>
+                                  rpc("respond_delete_repayment", {
+                                    p_id: r.id,
+                                    p_action: "decline",
+                                  }),
+                                )
+                              }
+                            >
+                              {t("Keep")}
+                            </button>
+                            <button
+                              className="secondary danger"
+                              disabled={busy}
+                              onClick={() =>
+                                void run(() =>
+                                  rpc("respond_delete_repayment", {
+                                    p_id: r.id,
+                                    p_action: "accept",
+                                  }),
+                                )
+                              }
+                            >
+                              {t("Delete")}
+                            </button>
+                          </>
+                        )}
+                      {r.delete_proposed_by === user && (
+                        <button
+                          className="quiet"
+                          disabled={busy}
+                          onClick={() =>
                             void run(() =>
-                              rpc("edit_repayment", {
+                              rpc("respond_delete_repayment", {
                                 p_id: r.id,
-                                p_delete: true,
+                                p_action: "cancel",
                               }),
-                            );
-                        }}
-                      >
-                        {t("Delete")}
-                      </button>
+                            )
+                          }
+                        >
+                          {t("Cancel delete")}
+                        </button>
+                      )}
                     </div>
                     {editing === r.id && (
                       <form

@@ -66,6 +66,8 @@ export interface Payment {
   /** Optional e-wallet reference number (SPEC 10.14). */
   proof_ref?: string | null;
   created_by?: string;
+  last_edited_by?: string | null;
+  delete_proposed_by?: string | null;
   status: string;
   was_confirmed: boolean;
   created_at: string;
@@ -77,6 +79,8 @@ export interface Repayment {
   debtor_id: string;
   creditor_id: string;
   amount_centavos: number;
+  last_edited_by?: string | null;
+  delete_proposed_by?: string | null;
   status: string;
   was_confirmed: boolean;
   deleted_at: string | null;
