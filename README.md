@@ -46,8 +46,8 @@ npm ci
 npm run dev
 ```
 
-Checks: `npm run lint`, `npm test`, `npm run build`, and the local SQL suite
-described in `SETUP.md`.
+Checks: `npm run verify` (lint plus tests), `npm run build`, and the local SQL
+suite described in `SETUP.md`.
 
 ## Current truth
 
