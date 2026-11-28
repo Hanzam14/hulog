@@ -9,11 +9,13 @@ Local setup, smoke checks, and owner-operated hosting for the Hulog PWA.
 2. Run `npx supabase status` to find the local API URL and anon/publishable key.
    Copy `.env.example` to `.env`; set `VITE_SUPABASE_URL` and
    `VITE_SUPABASE_ANON_KEY`. Never put a service-role key in a `VITE_` variable.
-3. Use the Google credentials from [owner setup](#supabase-and-google-oauth). Local config has a disabled
-   `[auth.external.google]` section: enable it, supply the client ID and secret
-   through environment variables, and restart local Supabase. Set
-   `auth.site_url` to `http://localhost:5173` and `auth.additional_redirect_urls`
-   to include `http://localhost:5173/**` so invite paths survive sign-in.
+3. Use the Google Web application credentials from [owner setup](#supabase-and-google-oauth).
+   In [`supabase/config.toml`](supabase/config.toml), find `[auth.external.google]`,
+   set `enabled = true`, and paste the client ID between the quotes in `client_id = ""`.
+   In the repository-root `.env`, set `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET` to the
+   client secret. The provider's `secret` setting already reads that variable.
+   Run `npx supabase stop` and then `npx supabase start` to load the changes.
+   The local redirect settings already allow `http://localhost:5173/**` for invite links.
    Email/password and other providers are not exposed by the application.
 4. Run `npm run dev`. Open `http://localhost:5173`.
 5. Checks: `npm run build`, `npm run lint`, `npm test`,
