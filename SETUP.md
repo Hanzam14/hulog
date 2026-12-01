@@ -1,30 +1,72 @@
 # Set up Hulog
 
 Local setup, smoke checks, and owner-operated hosting for the Hulog PWA.
+[`docs/SPEC.md`](docs/SPEC.md) is the product behavior authority; this guide
+covers setup and verification. For current phone-only gaps, see the
+[`docs/ROADMAP.md#open-items-from-10`](docs/ROADMAP.md#open-items-from-10).
 
 ## Local development
 
-1. Install Node.js LTS, npm, and Docker Desktop. Start Docker's Linux engine.
-   Run `npm ci` and `npx supabase start` from this repository.
-2. Run `npx supabase status` to find the local API URL and anon/publishable key.
-   Copy `.env.example` to `.env`; set `VITE_SUPABASE_URL` and
-   `VITE_SUPABASE_ANON_KEY`. Never put a service-role key in a `VITE_` variable.
-3. Use the Google Web application credentials from [owner setup](#supabase-and-google-oauth).
-   In [`supabase/config.toml`](supabase/config.toml), find `[auth.external.google]`,
-   set `enabled = true`, and paste the client ID between the quotes in `client_id = ""`.
-   In the repository-root `.env`, set `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET` to the
-   client secret. The provider's `secret` setting already reads that variable.
-   Run `npx supabase stop` and then `npx supabase start` to load the changes.
-   The local redirect settings already allow `http://localhost:5173/**` for invite links.
-   Email/password and other providers are not exposed by the application.
-4. Run `npm run dev`. Open `http://localhost:5173`.
-5. Checks: `npm run build`, `npm run lint`, `npm test`,
-   `npx supabase migration up --local`, then `npx supabase test db`.
-   The transition test replays the actual SQL stored by the local migration CLI.
-   SQL tests create disposable users; the date override
-   is transaction-scoped and rolled back. The concurrent-claim test commits
-   dedicated fixtures for two database connections and cleans them up.
-6. When finished, run `npx supabase stop` to stop the containers and preserve data.
+For a fresh checkout, run the app from the repository root with the
+following commands. Use Node.js LTS with npm:
+
+```sh
+npm ci
+npm run dev
+```
+
+Open the URL Vite prints (normally `http://localhost:5173`). The dev script
+binds to `0.0.0.0`; a phone on the same Wi-Fi can use the computer's local IPv4
+address as described in [Phone smoke check](#phone-smoke-check). Without
+Supabase environment variables, choose **Go solo on this device**. That mode
+keeps its records in that browser on that device; it does not sign in or sync
+with another member.
+
+To run automated app checks, use the scripts declared in `package.json`:
+
+```sh
+npm run verify
+npm run build
+```
+
+`verify` runs ESLint and Vitest. The local database suite is separate; its
+commands and Docker prerequisites are in [Local Supabase setup](#local-supabase-setup).
+
+## Local Supabase setup
+
+Use this path when you need backend-backed local flows. It requires Node.js
+LTS/npm and Docker Desktop with its Linux engine running. This starts a local
+stack; it does not configure or change hosted Supabase, Google OAuth, or Vercel.
+
+1. From the repository root, copy the example environment and start local
+   Supabase:
+
+   ```powershell
+   Copy-Item .env.example .env
+   npx supabase start
+   ```
+
+   Run `npx supabase status` and use its local API URL and anon/publishable key
+   for `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env`. Never put a
+   service-role key in a `VITE_` variable.
+2. For local Google sign-in only, use the Google Web application credentials
+   from [owner-operated Supabase and Google OAuth setup](#supabase-and-google-oauth).
+   In `supabase/config.toml`, enable `[auth.external.google]` and set its client
+   ID. Put the client secret in the root `.env` as
+   `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`. Restart local Supabase with
+   `npx supabase stop` followed by `npx supabase start` so it reads the config.
+   Local redirect URLs allow localhost and 127.0.0.1; this alone does not enable
+   phone-based Google sign-in over a LAN IP. Email/password and other providers
+   are not exposed by the application.
+3. Run `npm run dev` and open `http://localhost:5173`.
+4. For checks, run `npm run verify`, `npm run build`,
+   `npx supabase migration up --local`, then `npx supabase test db`. The
+   transition test replays SQL stored by the local migration CLI. SQL tests
+   create disposable users; the date override is transaction-scoped and rolled
+   back. The concurrent-claim test commits dedicated fixtures for two database
+   connections and cleans them up.
+5. When finished, run `npx supabase stop` to stop the containers and preserve
+   local data.
 
 `npx supabase db reset` reapplies migrations and **erases local database data**;
 use it only on a disposable local instance. The project has no seed data.
@@ -133,7 +175,8 @@ guides for the hosted controls used above.
 
 ## Manual smoke check
 
-Use two Google accounts in separate browser profiles at a 360px viewport.
+After a change, check the app on a real phone with the [phone smoke check](#phone-smoke-check).
+For the shared workflow below, use two Google accounts in separate browser profiles at a 360px viewport.
 
 1. A creates a group and an invite. B opens the QR or link, signs in, and
    requests membership. A sees B's name and email and accepts. Verify the
@@ -152,3 +195,38 @@ Use two Google accounts in separate browser profiles at a 360px viewport.
 6. For offline and feature-specific phone checks, see the [roadmap](docs/ROADMAP.md#open-items-from-10).
 7. On a supported HTTPS browser, open Group, set a Manila reminder time, then
    enable and disable notifications. Delivery requires the hosted setup above.
+
+## Phone smoke check
+
+### Check the local layout and device-only mode
+
+Prerequisites: the computer and phone are on the same trusted Wi-Fi, the app is
+running with `npm run dev`, and the computer firewall permits the Vite server on
+the private network. In PowerShell on the computer, run `ipconfig` and find its
+Wi-Fi IPv4 address. On the phone, open `http://<computer-ipv4>:5173` (replace
+the placeholder with that address). If it does not load, check the Wi-Fi and
+private-network firewall rule; do not expose the dev server to a public network.
+
+1. Choose **Go solo on this device** if Supabase is not configured. This is
+   device-local solo data, not a shared account or partner-sync test.
+2. Check the page at phone width, navigation, forms, scrolling, and touch
+   targets. Hulog's layout target is 360px wide; also check the phone's actual
+   viewport if narrower.
+3. Reload and confirm device-only state remains in that phone's browser. Do
+   not use this LAN HTTP check to judge PWA installation, service workers,
+   clipboard, Google sign-in, sync, or push: those flows need a secure HTTPS
+   context and, for sign-in/sync/push, an owner-configured backend.
+
+### Check the installed PWA and online flows
+
+Use an owner-provided HTTPS test deployment and test account for Google
+sign-in, group/invite sync, installation, and push. Follow
+[owner-only cloud setup](#owner-only-cloud-setup); this guide does not authorize
+hosted configuration or deployment. On iOS, open the HTTPS site in Safari,
+choose Share → Add to Home Screen, then launch Hulog from the Home Screen before
+checking push permission. On supported Android browsers, use the browser's
+install option. After installation, reload a nested route and check that the
+app opens correctly. For two-member record flows, follow
+[Manual smoke check](#manual-smoke-check) with test data, not real financial
+records. Phone acceptance remains unverified until an owner performs these
+checks on a physical device.
