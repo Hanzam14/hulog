@@ -78,8 +78,34 @@ export default defineConfig({
           },
         ],
       },
-      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png}"] },
+      injectManifest: { globPatterns: ["**/*.{js,css,html,svg,png,woff2}"] },
     }),
   ],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: "vendor-react",
+              test: /[\\/]node_modules[\\/](react|react-dom|react-router|react-router-dom|scheduler)[\\/]/,
+            },
+            {
+              name: "vendor-supabase",
+              test: /[\\/]node_modules[\\/]@supabase[\\/]/,
+            },
+            {
+              name: "vendor-icons",
+              test: /[\\/]node_modules[\\/]@tabler[\\/]/,
+            },
+            {
+              name: "vendor-qrcode",
+              test: /[\\/]node_modules[\\/]qrcode[\\/]/,
+            },
+          ],
+        },
+      },
+    },
+  },
   test: { include: ["src/**/*.test.ts"] },
 });

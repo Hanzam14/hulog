@@ -6,7 +6,7 @@ import {
   type Key,
   type Lang,
 } from "./i18n";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { load, rpc, supabase } from "./data";
@@ -14,29 +14,14 @@ import type { Snapshot } from "./data";
 import { isNavigatorOffline } from "./helpers";
 import { flushOutbox, isQueuedResult } from "./outbox";
 import type { Run } from "./components/shared";
-import Join from "./screens/Join";
-import NoGroup from "./screens/NoGroup";
-import Waiting from "./screens/Waiting";
 import { ActiveInvite, WelcomeActions } from "./components/InviteEntry";
 import Home from "./screens/Home";
 import { getSoloSession, isSoloMode, setSoloMode } from "./solo";
-import Propose from "./screens/Propose";
-import Detail from "./screens/Detail";
-import History from "./screens/History";
-import Recap from "./screens/Recap";
-import Wishlist from "./screens/Wishlist";
-import Changes from "./screens/Changes";
-import Settings from "./screens/Settings";
-import Record from "./screens/Record";
 import Tally from "./components/Tally";
 import { UpdateBanner } from "./components/AppUpdates";
 import { InstallBanner } from "./components/InstallSettings";
 import { celebratePayout, recentlyReceived } from "./components/confetti";
 import { closed } from "./components/shared";
-import ProposeIpon from "./screens/ProposeIpon";
-import IponDetail from "./screens/IponDetail";
-import RecordIpon from "./screens/RecordIpon";
-import Tracker from "./screens/Tracker";
 import {
   IconBell,
   IconCalendar,
@@ -44,6 +29,22 @@ import {
   IconReceipt2,
   IconUsers,
 } from "@tabler/icons-react";
+
+const Join = lazy(() => import("./screens/Join"));
+const NoGroup = lazy(() => import("./screens/NoGroup"));
+const Waiting = lazy(() => import("./screens/Waiting"));
+const Propose = lazy(() => import("./screens/Propose"));
+const Detail = lazy(() => import("./screens/Detail"));
+const History = lazy(() => import("./screens/History"));
+const Recap = lazy(() => import("./screens/Recap"));
+const Wishlist = lazy(() => import("./screens/Wishlist"));
+const Changes = lazy(() => import("./screens/Changes"));
+const Settings = lazy(() => import("./screens/Settings"));
+const Record = lazy(() => import("./screens/Record"));
+const ProposeIpon = lazy(() => import("./screens/ProposeIpon"));
+const IponDetail = lazy(() => import("./screens/IponDetail"));
+const RecordIpon = lazy(() => import("./screens/RecordIpon"));
+const Tracker = lazy(() => import("./screens/Tracker"));
 
 export default function App() {
   const language = useLanguage();
@@ -450,26 +451,46 @@ export default function App() {
         </main>
       ) : own && own.status !== "active" ? (
         <main>
-          <Waiting
-            status={own.status}
-            run={run}
-            busy={busy}
-            user={session.user.id}
-            onSignOut={() => void signOut()}
-          />
+          <Suspense
+            fallback={
+              <div className="skeleton-stack" aria-hidden="true">
+                <div className="skeleton skeleton-title" />
+                <div className="skeleton skeleton-card" />
+              </div>
+            }
+          >
+            <Waiting
+              status={own.status}
+              run={run}
+              busy={busy}
+              user={session.user.id}
+              onSignOut={() => void signOut()}
+            />
+          </Suspense>
         </main>
       ) : !own ? (
         <main>
-          <Routes>
-            <Route
-              path="/join/:token"
-              element={<Join run={run} busy={busy} />}
-            />
-            <Route
-              path="*"
-              element={<NoGroup run={run} busy={busy} user={session.user.id} />}
-            />
-          </Routes>
+          <Suspense
+            fallback={
+              <div className="skeleton-stack" aria-hidden="true">
+                <div className="skeleton skeleton-title" />
+                <div className="skeleton skeleton-card" />
+              </div>
+            }
+          >
+            <Routes>
+              <Route
+                path="/join/:token"
+                element={<Join run={run} busy={busy} />}
+              />
+              <Route
+                path="*"
+                element={
+                  <NoGroup run={run} busy={busy} user={session.user.id} />
+                }
+              />
+            </Routes>
+          </Suspense>
         </main>
       ) : (
         <>
@@ -492,7 +513,16 @@ export default function App() {
             </NavLink>
           </nav>
           <main>
-            <Routes>
+            <Suspense
+              fallback={
+                <div className="skeleton-stack" aria-hidden="true">
+                  <div className="skeleton skeleton-title" />
+                  <div className="skeleton skeleton-card" />
+                  <div className="skeleton skeleton-row" />
+                </div>
+              }
+            >
+              <Routes>
               <Route
                 path="/"
                 element={
@@ -645,7 +675,8 @@ export default function App() {
                   </p>
                 }
               />
-            </Routes>
+              </Routes>
+            </Suspense>
           </main>
         </>
       )}
