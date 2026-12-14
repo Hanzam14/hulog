@@ -2,7 +2,7 @@
 
 ## Original repository and deployment instructions (historical)
 
-The initial build brief left publication and cloud setup to the owner. This checkout now tracks origin. Hulog's current execution authority is in the local AGENTS.md. The original text below is preserved as history.
+The initial build brief left publication and cloud setup to the owner. This checkout now tracks origin. The original text below is preserved as history.
 
 > Static build deployable to Vercel/Netlify. Do **not** deploy, create a GitHub remote, or create a Supabase cloud project — the owner does that from `SETUP.md`.
 

@@ -74,7 +74,7 @@ use it only on a disposable local instance. The project has no seed data.
 ## Owner-only cloud setup
 
 Use this section for initial hosting, provider configuration, and manual push
-setup. The project's AGENTS.md governs routine migration and release authority.
+setup.
 
 ### Supabase and Google OAuth
 

@@ -5,7 +5,7 @@ import refresh from 'eslint-plugin-react-refresh'
 import globals from 'globals'
 
 export default tseslint.config(
-  { ignores: ['dist/**', 'node_modules/**', '.scratch/**', 'supabase/**'] },
+  { ignores: ['dist/**', 'node_modules/**', 'supabase/**'] },
   js.configs.recommended, ...tseslint.configs.recommended,
   { files: ['**/*.{ts,tsx}'], languageOptions: { globals: globals.browser },
     plugins: { 'react-hooks': hooks, 'react-refresh': refresh },

@@ -10,7 +10,7 @@ The app **records** money and never holds, transfers, or pays it out. The behavi
 - Supabase (free tier): Postgres, Auth (Google provider only), RLS on every table, SQL migrations in `supabase/migrations/`, Edge Function + `pg_cron` for v1.1 push.
 - All money as **integer centavos**. All dates are **calendar dates in `Asia/Manila`**. "Today" comes only from the SQL function `hulog_today()` (= `(now() at time zone 'Asia/Manila')::date`), never the client clock, for any rule that gates a write.
 - Static build with SPA fallbacks for Vercel and Netlify.
-- Record the concrete need for any new dependency in the handoff.
+- Keep dependencies minimal; add a new dependency only for a concrete in-scope need.
 - English, Filipino, and Taglish UI. The mobile layout targets 360px.
 
 ## 2. Roles
@@ -137,7 +137,7 @@ Also test: invite reuse fails; expired and revoked invites fail; concurrent clai
 
 ## 9. Repository guide
 
-See [SETUP.md](../SETUP.md) for local setup and manual checks, the [roadmap](ROADMAP.md) for open items, and the [decision log](decisions/spec-decision-log.md) for the original build brief and dated decisions. The local AGENTS.md governs execution and deployment.
+See [SETUP.md](../SETUP.md) for local setup and manual checks, the [roadmap](ROADMAP.md) for open items, and the [decision log](decisions/spec-decision-log.md) for the original build brief and dated decisions.
 
 ## 10. Companion features
 
